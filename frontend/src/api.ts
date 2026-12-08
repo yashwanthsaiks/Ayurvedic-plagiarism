@@ -1,67 +1,81 @@
-import type { AnalyzeResponse } from "./types";
+import type {
+    DetectPlagiarismRequest,
+    DetectPlagiarismResponse,
+    IngestResponse,
+} from "./types";
 
-export interface IngestResponse {
-    source_type: string;
-    source_name: string;
-    char_count: number;
-    extracted_text: string;
-}
+const RAW_BASE_URL =
+    import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
 
-const API_BASE =
-    (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/+$/, "") ||
-    "http://127.0.0.1:8000";
+export const API_BASE_URL = RAW_BASE_URL.replace(/\/+$/, "");
 
-export async function ingestFromUrl(url: string): Promise<IngestResponse> {
-    const formData = new FormData();
-    formData.append("url", url);
-
-    const res = await fetch(`${API_BASE}/ingest`, {
-        method: "POST",
-        body: formData,
-    });
-
-    if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || `Failed to ingest URL (${res.status})`);
+async function parseErrorDetail(response: Response): Promise<string> {
+    try {
+        const data = await response.json();
+        if (typeof data?.detail === "string") {
+            return data.detail;
+        }
+        if (Array.isArray(data?.detail)) {
+            return data.detail
+                .map((item: { msg?: string }) => item?.msg || JSON.stringify(item))
+                .join("; ");
+        }
+        return JSON.stringify(data);
+    } catch {
+        const text = await response.text().catch(() => "");
+        return text || `Request failed with status ${response.status}`;
     }
-
-    return res.json();
 }
 
-export async function ingestFromFile(file: File): Promise<IngestResponse> {
+export async function ingestFile(file: File): Promise<IngestResponse> {
     const formData = new FormData();
     formData.append("file", file);
 
-    const res = await fetch(`${API_BASE}/ingest`, {
+    const response = await fetch(`${API_BASE_URL}/ingest`, {
         method: "POST",
         body: formData,
     });
 
-    if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || `Failed to ingest file (${res.status})`);
+    if (!response.ok) {
+        const detail = await parseErrorDetail(response);
+        throw new Error(detail);
     }
 
-    return res.json();
+    return (await response.json()) as IngestResponse;
+}
+
+export async function ingestUrl(url: string): Promise<IngestResponse> {
+    const formData = new FormData();
+    formData.append("url", url);
+
+    const response = await fetch(`${API_BASE_URL}/ingest`, {
+        method: "POST",
+        body: formData,
+    });
+
+    if (!response.ok) {
+        const detail = await parseErrorDetail(response);
+        throw new Error(detail);
+    }
+
+    return (await response.json()) as IngestResponse;
 }
 
 export async function detectPlagiarism(
-    text: string,
-    includeExplanations = true
-): Promise<AnalyzeResponse> {
-    const res = await fetch(`${API_BASE}/detect-plagiarism`, {
+    payload: DetectPlagiarismRequest
+): Promise<DetectPlagiarismResponse> {
+    const response = await fetch(`${API_BASE_URL}/detect-plagiarism`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-            text,
-            include_explanations: includeExplanations,
-        }),
+        headers: {
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
     });
 
-    if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || `Plagiarism check failed (${res.status})`);
+    if (!response.ok) {
+        const detail = await parseErrorDetail(response);
+        throw new Error(detail);
     }
 
-    return res.json();
+    return (await response.json()) as DetectPlagiarismResponse;
 }
